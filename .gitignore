@@ -1,0 +1,7 @@
+/target/
+.env*
+*.log
+/downloads/
+/answers.json
+/answer.txt
+/report.pdf
