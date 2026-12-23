@@ -300,7 +300,7 @@ impl Session {
                     seen.contains("password") && seen.insert("wise"),
                     "mfa_required"
                 );
-                let next = url.join(&session.wise(root, &pattern)?)?;
+                let next = url.join(&session.wise(root, pattern)?)?;
                 ensure!(origin(&next) == IDP, "unexpected_mfa_destination");
                 response = session.get(next.as_str())?;
                 continue;

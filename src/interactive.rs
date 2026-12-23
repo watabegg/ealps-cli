@@ -65,7 +65,12 @@ return resultText as text"#]);
 
 #[cfg(windows)]
 fn dialog() -> Command {
-    let mut cmd = Command::new("powershell.exe");
+    let mut cmd = Command::new(
+        std::path::PathBuf::from(
+            std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()),
+        )
+        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
+    );
     cmd.args([
         "-NoProfile",
         "-NonInteractive",

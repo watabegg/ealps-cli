@@ -65,7 +65,21 @@ pub fn state(value: &str) -> &'static str {
 
 pub fn assignments(s: &Session, course: u64, filter: bool) -> Result<Value> {
     let page = s.page(&format!("/mod/assign/index.php?id={course}"))?;
-    let table = need(page.root_element(), "table.generaltable")?;
+    parse_assignments(&page, filter)
+}
+
+fn parse_assignments(page: &Html, filter: bool) -> Result<Value> {
+    let root = page.root_element();
+    if one(root, "table.generaltable").is_none()
+        && all(root, "#region-main .alert").into_iter().any(|n| {
+            text(n)
+                .replace(' ', "")
+                .starts_with("このコースには課題がありません。")
+        })
+    {
+        return Ok(json!([]));
+    }
+    let table = need(root, "table.generaltable")?;
     ensure!(
         label(table, "thead").contains("提出課題"),
         "assignment_table_unknown"
@@ -193,6 +207,18 @@ pub fn evidence(id: u64, result: &mut Value, mut data: Value) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn explicit_empty_assignment_notice() {
+        let page = scraper::Html::parse_document(
+            "<main id='region-main'><div class='alert'>このコースには 課題 がありません。 ×</div></main>",
+        );
+        assert_eq!(
+            super::parse_assignments(&page, true).unwrap(),
+            serde_json::json!([])
+        );
+        assert!(super::parse_assignments(&scraper::Html::parse_document(""), true).is_err());
+    }
+
     use super::*;
     #[test]
     fn file_names() {
