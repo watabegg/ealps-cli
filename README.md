@@ -36,13 +36,13 @@ cargo install --path . --locked
 
 既定の設定ファイルは `~/.config/ealps/env` です。`XDG_CONFIG_HOME` に絶対パスを指定している場合は `$XDG_CONFIG_HOME/ealps/env` を使います。設定ファイルのパーミッションは `600` にし、認証情報をリポジトリに含めないでください。
 
-```ini
-ACSU_LOGIN_ID=your_acsu_id
-ACSU_LOGIN_PASSWORD=your_acsu_password
-ACSU_LOGIN_MULTIFACTOR=your_multifactor_secret
-```
+初回はリポジトリ直下で [env.example](env.example) をコピーし、コピー先に3つの認証項目を入力してください。既存の設定ファイルは上書きしません。
 
-※ 上記の値は架空のプレースホルダーです。ご自身の認証情報に置き換えてください。
+```bash
+config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/ealps"
+mkdir -p "$config_dir"
+(umask 077 && cp -n env.example "$config_dir/env")
+```
 
 設定ファイルの指定は `--env-file`、`EALPS_ENV_FILE`、既定のパスの順に優先します。明示したファイルを読めない場合はエラーで停止します。
 
