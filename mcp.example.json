@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "ealps": {
+      "command": "ealps",
+      "args": ["mcp", "serve"]
+    }
+  }
+}
