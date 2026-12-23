@@ -1,0 +1,38 @@
+name: Binaries
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            asset: ealps-linux-x86_64
+          - os: macos-15
+            target: aarch64-apple-darwin
+            asset: ealps-macos-aarch64
+          - os: windows-2025
+            target: x86_64-pc-windows-gnu
+            asset: ealps-windows-x86_64.exe
+            ext: .exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            export PATH="/c/msys64/mingw64/bin:$PATH"
+          fi
+          rustup target add ${{ matrix.target }}
+          cargo build --release --locked --target ${{ matrix.target }}
+          cp target/${{ matrix.target }}/release/ealps${{ matrix.ext }} ${{ matrix.asset }}
+          ./${{ matrix.asset }} --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}

@@ -1,5 +1,7 @@
 mod auth;
 mod dom;
+mod interactive;
+mod mcp;
 mod moodle;
 mod quiz;
 mod submit;
@@ -35,7 +37,10 @@ struct Cli {
 #[derive(Subcommand)]
 enum Auth {
     /// Authenticate and refresh the runtime cache
-    Login,
+    Login {
+        #[arg(long)]
+        interactive: bool,
+    },
     /// Inspect local cache lifetime without contacting Moodle
     Status,
     /// Remove this account's local session cache only
@@ -43,7 +48,17 @@ enum Auth {
 }
 
 #[derive(Subcommand)]
+enum Mcp {
+    Serve,
+}
+
+#[derive(Subcommand)]
 enum Command {
+    /// Read-only local MCP server over stdio
+    Mcp {
+        #[command(subcommand)]
+        action: Mcp,
+    },
     Auth {
         #[command(subcommand)]
         action: Auth,
@@ -110,11 +125,21 @@ fn run(args: Cli) -> Result<Value> {
     let login = matches!(
         args.cmd,
         Command::Auth {
-            action: Auth::Login
+            action: Auth::Login { .. }
         }
     );
-    let s = Session::login(&args.site, args.env_file.as_deref(), args.fresh || login)?;
+    let s = if matches!(
+        args.cmd,
+        Command::Auth {
+            action: Auth::Login { interactive: true }
+        }
+    ) {
+        Session::interactive(&args.site, args.env_file.as_deref(), false)?
+    } else {
+        Session::login(&args.site, args.env_file.as_deref(), args.fresh || login)?
+    };
     match args.cmd {
+        Command::Mcp { .. } => unreachable!(),
         Command::Auth { .. } => {
             Ok(json!({"authenticated":true,"site":args.site,"reused":s.reused}))
         }
@@ -149,6 +174,13 @@ fn run(args: Cli) -> Result<Value> {
 
 fn main() -> ExitCode {
     let args = Cli::parse();
+    if matches!(args.cmd, Command::Mcp { .. }) {
+        if args.fresh || mcp::serve(args.site, args.env_file).is_err() {
+            eprintln!("MCP failed. Use ealps mcp serve without --fresh.");
+            return ExitCode::FAILURE;
+        }
+        return ExitCode::SUCCESS;
+    }
     let inspect = matches!(
         args.cmd,
         Command::Verify {

@@ -25,6 +25,8 @@ fn default_and_xdg_paths() {
     let xdg = root.join("xdg");
     fixture(&root.join(".config/ealps/env"));
     assert!(status(root).output().unwrap().status.success());
+    fs::create_dir_all(xdg.join("ealps")).unwrap();
+    fs::write(xdg.join("ealps/env"), "incomplete").unwrap();
     assert!(
         !status(root)
             .env("XDG_CONFIG_HOME", &xdg)

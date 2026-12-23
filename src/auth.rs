@@ -47,8 +47,11 @@ fn config_contents(explicit: Option<&Path>) -> Result<String> {
     }
 }
 
-fn credentials(env_file: Option<&Path>) -> Result<[String; 3]> {
+fn credentials(env_file: Option<&Path>) -> Result<Option<[String; 3]>> {
     let file = config_contents(env_file)?;
+    if file.is_empty() && env_file.is_none() && env::var_os("ACSU_LOGIN_ID").is_none() {
+        return Ok(None);
+    }
     let get = |key: &str| -> Result<String> {
         env::var(key)
             .ok()
@@ -69,31 +72,56 @@ fn credentials(env_file: Option<&Path>) -> Result<[String; 3]> {
             .filter(|v| !v.is_empty())
             .context("missing_config")
     };
-    Ok([
+    Ok(Some([
         get("ACSU_LOGIN_ID")?,
         get("ACSU_LOGIN_PASSWORD")?,
         get("ACSU_LOGIN_MULTIFACTOR")?,
-    ])
+    ]))
 }
 
-#[cfg(unix)]
-fn cache(base: &str, user: &str) -> Option<PathBuf> {
-    use std::os::unix::fs::MetadataExt;
-    let root = PathBuf::from(env::var_os("XDG_RUNTIME_DIR")?);
-    let m = root.metadata().ok()?;
-    if !root.is_absolute()
-        || !m.is_dir()
-        || m.mode() & 0o077 != 0
-        || m.uid() != env::home_dir()?.metadata().ok()?.uid()
-    {
-        return None;
-    }
-    let hash = format!("{:x}", Sha256::digest(format!("{base}:{user}")));
+// A separate slot for a user who has no saved ACSU settings.
+fn cache(base: &str, identity: Option<&[String; 3]>) -> Option<PathBuf> {
+    let home = env::home_dir()?;
+    #[cfg(unix)]
+    let root = {
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+        let uid = home.metadata().ok()?.uid();
+        let private = |path: &Path| {
+            path.is_absolute()
+                && path
+                    .symlink_metadata()
+                    .is_ok_and(|m| m.is_dir() && m.uid() == uid && m.mode() & 0o077 == 0)
+        };
+        if let Some(path) = env::var_os("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .filter(|p| private(p))
+        {
+            path
+        } else {
+            let path = home.join(".cache/ealps");
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(&path)
+                .ok()?;
+            if !private(&path) {
+                return None;
+            }
+            path
+        }
+    };
+    #[cfg(not(unix))]
+    let root = {
+        let path = home.join("AppData/Local/ealps");
+        fs::create_dir_all(&path).ok()?;
+        path
+    };
+    let key = identity.map_or_else(
+        || format!("interactive:{base}"),
+        |v| format!("{base}:{}", v[0]),
+    );
+    let hash = format!("{:x}", Sha256::digest(key));
     Some(root.join(format!("ealps-{}", &hash[..24])))
-}
-#[cfg(not(unix))]
-fn cache(_base: &str, _user: &str) -> Option<PathBuf> {
-    None
 }
 
 fn cached(path: &PathBuf) -> Option<(String, u64)> {
@@ -114,7 +142,7 @@ fn cached(path: &PathBuf) -> Option<(String, u64)> {
 }
 
 pub fn local_auth(site: &str, env_file: Option<&Path>, logout: bool) -> Result<Value> {
-    let path = cache(&base(site)?, &credentials(env_file)?[0]);
+    let path = cache(&base(site)?, credentials(env_file)?.as_ref());
     if logout
         && let Some(p) = path.as_ref()
         && p.try_exists()?
@@ -190,11 +218,39 @@ impl Session {
 
     pub fn login(site: &str, env_file: Option<&Path>, fresh: bool) -> Result<Self> {
         let base = base(site)?;
-        let [user, password, pattern] = credentials(env_file)?;
-        let path = cache(&base, &user);
+        let identity = credentials(env_file)?;
+        let path = cache(&base, identity.as_ref());
+        Self::connect(site, base, identity, path, fresh)
+    }
+
+    pub fn interactive(site: &str, env_file: Option<&Path>, gui: bool) -> Result<Self> {
+        let base = base(site)?;
+        let existing = credentials(env_file)?;
+        let path = cache(&base, existing.as_ref()).context("private_cache_unavailable")?;
+        let input = crate::interactive::prompt(gui)?;
+        ensure!(
+            existing.is_none_or(|c| c[0] == input[0]),
+            "configured_account_mismatch"
+        );
+        Self::connect(site, base, Some(input), Some(path), true)
+    }
+
+    fn connect(
+        site: &str,
+        base: String,
+        identity: Option<[String; 3]>,
+        path: Option<PathBuf>,
+        fresh: bool,
+    ) -> Result<Self> {
+        let saved = if fresh {
+            None
+        } else {
+            path.as_ref().and_then(cached)
+        };
+        ensure!(identity.is_some() || saved.is_some(), "login_required");
         let jar = Arc::new(Jar::default());
         let start = Url::parse(&format!("{base}/my/courses.php"))?;
-        if !fresh && let Some((cookie, _)) = path.as_ref().and_then(cached) {
+        if let Some((cookie, _)) = saved {
             jar.add_cookie_str(
                 &format!("{cookie}; Path=/{site}/; Secure; HttpOnly"),
                 &start,
@@ -223,12 +279,13 @@ impl Session {
                 session.reused = seen.is_empty();
                 if !session.reused
                     && let Some(p) = path
-                    && let Some(cookies) = jar.cookies(&start)
-                    && let Some(value) = cookies
+                {
+                    let cookies = jar.cookies(&start).context("session_cookie_missing")?;
+                    let value = cookies
                         .to_str()?
                         .split("; ")
                         .find(|v| v.starts_with("MoodleSession"))
-                {
+                        .context("session_cookie_missing")?;
                     let mut f = tempfile::NamedTempFile::new_in(p.parent().context("cache_path")?)?;
                     f.write_all(value.as_bytes())?;
                     f.persist(p).context("cache_write_failed")?;
@@ -236,6 +293,7 @@ impl Session {
                 session.home = doc;
                 return Ok(session);
             }
+            let [user, password, pattern] = identity.as_ref().context("login_required")?;
             ensure!(origin(&url) == IDP, "unexpected_login_page");
             if one(root, "#imatrix_div").is_some() {
                 ensure!(
