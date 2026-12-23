@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use std::{
     env, fs,
     io::Write,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -29,11 +29,26 @@ fn base(site: &str) -> Result<String> {
     Ok(format!("{LMS}/{site}"))
 }
 
-fn credentials() -> Result<[String; 3]> {
-    let file = env::home_dir()
-        .map(|h| h.join(".config/shinshu-portal-auth/env"))
-        .and_then(|p| fs::read_to_string(p).ok())
-        .unwrap_or_default();
+fn config_contents(explicit: Option<&Path>) -> Result<String> {
+    if let Some(path) = explicit {
+        return fs::read_to_string(path).context("env_file_unreadable");
+    }
+    let root = env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| env::home_dir().map(|h| h.join(".config")));
+    let Some(root) = root else {
+        return Ok(String::new());
+    };
+    match fs::read_to_string(root.join("ealps/env")) {
+        Ok(file) => Ok(file),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(_) => bail!("env_file_unreadable"),
+    }
+}
+
+fn credentials(env_file: Option<&Path>) -> Result<[String; 3]> {
+    let file = config_contents(env_file)?;
     let get = |key: &str| -> Result<String> {
         env::var(key)
             .ok()
@@ -98,8 +113,8 @@ fn cached(path: &PathBuf) -> Option<(String, u64)> {
     Some((value, TTL - age))
 }
 
-pub fn local_auth(site: &str, logout: bool) -> Result<Value> {
-    let path = cache(&base(site)?, &credentials()?[0]);
+pub fn local_auth(site: &str, env_file: Option<&Path>, logout: bool) -> Result<Value> {
+    let path = cache(&base(site)?, &credentials(env_file)?[0]);
     if logout
         && let Some(p) = path.as_ref()
         && p.try_exists()?
@@ -173,9 +188,9 @@ impl Session {
         Ok(doc)
     }
 
-    pub fn login(site: &str, fresh: bool) -> Result<Self> {
+    pub fn login(site: &str, env_file: Option<&Path>, fresh: bool) -> Result<Self> {
         let base = base(site)?;
-        let [user, password, pattern] = credentials()?;
+        let [user, password, pattern] = credentials(env_file)?;
         let path = cache(&base, &user);
         let jar = Arc::new(Jar::default());
         let start = Url::parse(&format!("{base}/my/courses.php"))?;

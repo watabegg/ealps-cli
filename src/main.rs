@@ -16,6 +16,15 @@ struct Cli {
     /// Moodle year and faculty
     #[arg(long, default_value = "2026/t", global = true)]
     site: String,
+    /// Credentials file (default: $XDG_CONFIG_HOME/ealps/env or ~/.config/ealps/env)
+    #[arg(
+        long,
+        global = true,
+        env = "EALPS_ENV_FILE",
+        hide_env_values = true,
+        value_name = "PATH"
+    )]
+    env_file: Option<PathBuf>,
     /// Ignore the session cache
     #[arg(long, global = true)]
     fresh: bool,
@@ -89,6 +98,7 @@ fn run(args: Cli) -> Result<Value> {
     ) {
         return auth::local_auth(
             &args.site,
+            args.env_file.as_deref(),
             matches!(
                 args.cmd,
                 Command::Auth {
@@ -103,7 +113,7 @@ fn run(args: Cli) -> Result<Value> {
             action: Auth::Login
         }
     );
-    let s = Session::login(&args.site, args.fresh || login)?;
+    let s = Session::login(&args.site, args.env_file.as_deref(), args.fresh || login)?;
     match args.cmd {
         Command::Auth { .. } => {
             Ok(json!({"authenticated":true,"site":args.site,"reused":s.reused}))
